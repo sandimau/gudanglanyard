@@ -233,7 +233,7 @@ class AbsensiController extends Controller
             $query->whereYear('tanggal', $request->tahun);
         }
 
-        $absensis = $query->paginate(20);
+        $absensis = $query->paginate(20)->withQueryString();
         $members = Member::where('status', 1)->orderBy('nama_lengkap')->get();
 
         return view('admin.absensi.index', compact('absensis', 'members'));
