@@ -286,7 +286,7 @@ trait ShopeeApi
         $timest = time();
         $baseString = sprintf("%s%s%s", $format->partnerId, $path, $timest);
         $sign = hash_hmac('sha256', $baseString, $format->partnerKey);
-        $url = sprintf("%s%s?partner_id=%s&timestamp=%s&sign=%s", $format->host, $path, $format->partnerId, $timest, $sign);
+        $url = sprintf("%s%s?partner_id=%s&timestamp=%s&sign=%s", rtrim($format->host, '/'), $path, $format->partnerId, $timest, $sign);
 
 
         $c = curl_init($url);
@@ -294,14 +294,21 @@ trait ShopeeApi
         curl_setopt($c, CURLOPT_POSTFIELDS, json_encode($body));
         curl_setopt($c, CURLOPT_HTTPHEADER, array('Content-Type: application/json'));
         curl_setopt($c, CURLOPT_RETURNTRANSFER, 1);
+        curl_setopt($c, CURLOPT_CONNECTTIMEOUT, 5);
+        curl_setopt($c, CURLOPT_TIMEOUT, 15);
+        if (PHP_OS_FAMILY === 'Windows' && defined('CURLSSLOPT_NATIVE_CA')) {
+            curl_setopt($c, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
+        }
 
         $result = curl_exec($c);
+        $curlError = curl_errno($c);
+        curl_close($c);
 
-        $ret = json_decode($result, true);
+        $ret = json_decode($result ?: '', true);
 
 
-        if (!empty($ret["error"])) {
-            Log::error('curlPost path:' . $path . ' body:' . json_encode($body), $ret);
+        if ($curlError || !is_array($ret) || !empty($ret['error'])) {
+            Log::error('Shopee curlPost gagal', ['path' => $path, 'curl_errno' => $curlError, 'error' => $ret['error'] ?? null]);
             return false;
         } else
             return $ret;

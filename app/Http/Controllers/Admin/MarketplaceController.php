@@ -14,6 +14,7 @@ use App\Models\Pembayaran;
 use App\Services\StokService;
 use App\Services\BukuBesarService;
 use App\Services\ShopeeStockSyncService;
+use App\Services\ShopeeAdsService;
 use App\Models\Marketplace;
 use App\Models\ProdukModel;
 use App\Models\ProdukKategori;
@@ -1767,25 +1768,28 @@ class MarketplaceController extends Controller
 
     public function analisa(Request $request)
     {
-        $bulanParam = $request->input('bulan', date('Y-m'));
+        $request->validate(['bulan' => 'nullable|date_format:Y-m']);
+        $bulanParam = $request->input('bulan') ?: date('Y-m');
         [$thn, $bln] = array_pad(explode('-', $bulanParam), 2, date('m'));
         $thn = (int) $thn;
         $bln = (int) $bln;
 
         $marketplaces = $this->getMarketplacesForOmzet();
         $bulanData = $this->buildMarketplaceMonthData($marketplaces, $thn, $bln);
+        $iklanData = app(ShopeeAdsService::class)->monthlyExpenses($marketplaces, $thn, $bln);
         $listBulan = $this->getMarketplaceBulanList();
 
         $tanggalAwal = sprintf('%04d-%02d-01', $thn, $bln);
         $tanggalAkhir = date('Y-m-t', strtotime($tanggalAwal));
 
-        $rows = $marketplaces->map(function ($mp) use ($bulanData, $tanggalAwal, $tanggalAkhir) {
+        $rows = $marketplaces->map(function ($mp) use ($bulanData, $iklanData, $tanggalAwal, $tanggalAkhir) {
             $omzet = (float) ($bulanData['omzet'][$mp->id] ?? 0);
             $hpp = (float) ($bulanData['hpp'][$mp->id] ?? 0);
-            $feeMp = (float) (($bulanData['total'][$mp->id] ?? 0) - ($bulanData['bayar'][$mp->id] ?? 0));
-            $iklan = (float) ($bulanData['iklan'][$mp->id] ?? 0);
-            $totalBiaya = $hpp + $feeMp + $iklan;
-            $keuntungan = $omzet - $totalBiaya;
+            $feeMp = (float) ($bulanData['fee_mp'][$mp->id] ?? 0);
+            $iklan = $iklanData[$mp->id]['jumlah'] ?? null;
+            $iklan = $iklan !== null ? (float) $iklan : null;
+            $totalBiaya = $iklan !== null ? $hpp + $feeMp + $iklan : null;
+            $keuntungan = $totalBiaya !== null ? $omzet - $totalBiaya : null;
 
             return (object) [
                 'marketplace' => $mp,
@@ -1793,28 +1797,31 @@ class MarketplaceController extends Controller
                 'hpp' => $hpp,
                 'fee_mp' => $feeMp,
                 'iklan' => $iklan,
+                'iklan_error' => $iklanData[$mp->id]['error'] ?? null,
+                'iklan_sampai' => $iklanData[$mp->id]['sampai'] ?? null,
                 'total_biaya' => $totalBiaya,
-                'biaya_persen' => $omzet > 0 ? round(($totalBiaya / $omzet) * 100) : 0,
+                'biaya_persen' => $totalBiaya === null ? null : ($omzet > 0 ? round(($totalBiaya / $omzet) * 100) : 0),
                 'keuntungan' => $keuntungan,
-                'margin_persen' => $omzet > 0 ? round(($keuntungan / $omzet) * 100) : 0,
+                'margin_persen' => $keuntungan === null ? null : ($omzet > 0 ? round(($keuntungan / $omzet) * 100) : 0),
                 'tanggal_awal' => $tanggalAwal,
                 'tanggal_akhir' => $tanggalAkhir,
             ];
         })->values();
 
+        $iklanLengkap = $rows->every(fn ($row) => $row->iklan !== null);
         $totals = (object) [
             'pendapatan_mp' => $rows->sum('pendapatan_mp'),
             'hpp' => $rows->sum('hpp'),
             'fee_mp' => $rows->sum('fee_mp'),
-            'iklan' => $rows->sum('iklan'),
-            'total_biaya' => $rows->sum('total_biaya'),
-            'keuntungan' => $rows->sum('keuntungan'),
-            'biaya_persen' => $rows->sum('pendapatan_mp') > 0
+            'iklan' => $iklanLengkap ? $rows->sum('iklan') : null,
+            'total_biaya' => $iklanLengkap ? $rows->sum('total_biaya') : null,
+            'keuntungan' => $iklanLengkap ? $rows->sum('keuntungan') : null,
+            'biaya_persen' => !$iklanLengkap ? null : ($rows->sum('pendapatan_mp') > 0
                 ? round(($rows->sum('total_biaya') / $rows->sum('pendapatan_mp')) * 100)
-                : 0,
-            'margin_persen' => $rows->sum('pendapatan_mp') > 0
+                : 0),
+            'margin_persen' => !$iklanLengkap ? null : ($rows->sum('pendapatan_mp') > 0
                 ? round(($rows->sum('keuntungan') / $rows->sum('pendapatan_mp')) * 100)
-                : 0,
+                : 0),
         ];
 
         return view('admin.marketplaces.analisa', compact('rows', 'totals', 'listBulan', 'bulanParam'));
@@ -1926,18 +1933,10 @@ class MarketplaceController extends Controller
     {
         $shopeeMarketplaceIds = Marketplace::where('marketplace', 'shopee')->pluck('id')->toArray();
 
-        $produkIklan = DB::table('produks')
-            ->join('produk_models', 'produks.produk_model_id', '=', 'produk_models.id')
-            ->where('produks.status', 1)
-            ->where(function ($q) {
-                $q->where('produk_models.nama', 'like', '%Biaya Iklan%')
-                    ->orWhere('produk_models.nama', 'like', '%iklan%');
-            })
-            ->pluck('produks.id');
-
         $omzetByMpId = [];
         $bayarByMpId = [];
         $totalByMpId = [];
+        $feeByMpId = [];
         $hppByMpId = [];
 
         if (!empty($shopeeMarketplaceIds)) {
@@ -1953,20 +1952,24 @@ class MarketplaceController extends Controller
                 ->pluck('omzet', 'marketplace_id');
 
             $bayarShopeeQuery = DB::table('project_mps')
-                ->selectRaw('sum(project_mps.bersih) as bayar, project_mps.marketplace_id')
+                ->selectRaw('sum(project_mps.total) as total, sum(project_mps.bersih) as bayar, sum(CASE WHEN project_mps.total > project_mps.bersih THEN project_mps.total - project_mps.bersih ELSE 0 END) as fee_mp, project_mps.marketplace_id')
                 ->whereIn('project_mps.marketplace_id', $shopeeMarketplaceIds)
+                // Pesanan belum cair bukan potongan marketplace.
+                ->where('project_mps.bersih', '>', 0)
                 ->whereYear('project_mps.created_at', $tahun_skr)
                 ->whereMonth('project_mps.created_at', $bulanNum);
             apply_cabang_constraint($bayarShopeeQuery, 'project_mps.cabang_id');
-            $bayarShopeeMp = $bayarShopeeQuery
+            $bayarResultShopee = $bayarShopeeQuery
                 ->groupBy('project_mps.marketplace_id')
-                ->get()
-                ->pluck('bayar', 'marketplace_id');
+                ->get();
+            $bayarShopeeMp = $bayarResultShopee->pluck('bayar', 'marketplace_id');
+            $totalShopeeMp = $bayarResultShopee->pluck('total', 'marketplace_id');
+            $feeShopeeMp = $bayarResultShopee->pluck('fee_mp', 'marketplace_id');
 
             $hppShopeeQuery = DB::table('project_mps')
                 ->join('project_mp_details', 'project_mps.id', '=', 'project_mp_details.project_id')
                 ->leftJoin('produks', 'produks.id', '=', 'project_mp_details.produk_id')
-                ->selectRaw('sum(COALESCE(NULLIF(project_mp_details.hpp, 0), produks.hpp, 0) * project_mp_details.jumlah) as hpp, project_mps.marketplace_id')
+                ->selectRaw('sum(COALESCE(produks.hpp, 0) * project_mp_details.jumlah) as hpp, project_mps.marketplace_id')
                 ->whereIn('project_mps.marketplace_id', $shopeeMarketplaceIds)
                 ->whereYear('project_mps.created_at', $tahun_skr)
                 ->whereMonth('project_mps.created_at', $bulanNum);
@@ -1979,7 +1982,8 @@ class MarketplaceController extends Controller
             foreach ($shopeeMarketplaceIds as $mpId) {
                 $omzetByMpId[$mpId] = $omzetShopeeMp[$mpId] ?? 0;
                 $bayarByMpId[$mpId] = $bayarShopeeMp[$mpId] ?? 0;
-                $totalByMpId[$mpId] = $omzetShopeeMp[$mpId] ?? 0;
+                $totalByMpId[$mpId] = $totalShopeeMp[$mpId] ?? 0;
+                $feeByMpId[$mpId] = $feeShopeeMp[$mpId] ?? 0;
                 $hppByMpId[$mpId] = $hppShopeeMp[$mpId] ?? 0;
             }
         }
@@ -1989,6 +1993,7 @@ class MarketplaceController extends Controller
         $omzetOrders = collect();
         $bayarOrders = collect();
         $totalOrders = collect();
+        $feeOrders = collect();
         $hppOrders = collect();
 
         if (!empty($kontakIds)) {
@@ -2006,7 +2011,7 @@ class MarketplaceController extends Controller
                 ->pluck('omzet', 'kontak_id');
 
             $bayarOrdersQuery = DB::table('orders')
-                ->selectRaw('sum(total) as total, sum(bayar) as bayar, kontak_id')
+                ->selectRaw('sum(total) as total, sum(bayar) as bayar, sum(CASE WHEN total > bayar THEN total - bayar ELSE 0 END) as fee_mp, kontak_id')
                 ->whereNull('deleted_at')
                 ->where('marketplace', 1)
                 ->whereIn('kontak_id', $kontakIds)
@@ -2019,17 +2024,18 @@ class MarketplaceController extends Controller
                 ->get();
             $totalOrders = $bayarResultOrders->pluck('total', 'kontak_id');
             $bayarOrders = $bayarResultOrders->pluck('bayar', 'kontak_id');
+            $feeOrders = $bayarResultOrders->pluck('fee_mp', 'kontak_id');
 
             $hppOrdersQuery = DB::table('orders')
                 ->join('order_details', 'orders.id', '=', 'order_details.order_id')
                 ->leftJoin('produks', 'produks.id', '=', 'order_details.produk_id')
-                ->selectRaw('sum(COALESCE(NULLIF(order_details.hpp, 0), produks.hpp, 0) * order_details.jumlah) as hpp, orders.kontak_id')
+                ->selectRaw('sum(COALESCE(produks.hpp, 0) * order_details.jumlah) as hpp, orders.kontak_id')
                 ->whereNull('orders.deleted_at')
+                ->whereNull('order_details.deleted_at')
                 ->where('orders.marketplace', 1)
                 ->whereIn('orders.kontak_id', $kontakIds)
                 ->whereYear('orders.created_at', $tahun_skr)
-                ->whereMonth('orders.created_at', $bulanNum)
-                ->where('orders.bayar', '>', 0);
+                ->whereMonth('orders.created_at', $bulanNum);
             apply_cabang_constraint($hppOrdersQuery, 'orders.cabang_id');
             $hppOrders = $hppOrdersQuery
                 ->groupBy('orders.kontak_id')
@@ -2040,6 +2046,7 @@ class MarketplaceController extends Controller
         $omzet = collect();
         $bayar = collect();
         $total = collect();
+        $feeMp = collect();
         $hpp = collect();
 
         foreach ($marketplaces as $mp) {
@@ -2049,36 +2056,22 @@ class MarketplaceController extends Controller
             $orderOmzet = (float) ($omzetOrders[$kontakId] ?? 0);
             $orderBayar = (float) ($bayarOrders[$kontakId] ?? 0);
             $orderTotal = (float) ($totalOrders[$kontakId] ?? 0);
+            $orderFee = (float) ($feeOrders[$kontakId] ?? 0);
             $orderHpp = (float) ($hppOrders[$kontakId] ?? 0);
 
             if ($isShopee) {
                 $omzet[$mpId] = ($omzetByMpId[$mpId] ?? 0) + $orderOmzet;
                 $bayar[$mpId] = ($bayarByMpId[$mpId] ?? 0) + $orderBayar;
                 $total[$mpId] = ($totalByMpId[$mpId] ?? 0) + $orderTotal;
+                $feeMp[$mpId] = ($feeByMpId[$mpId] ?? 0) + $orderFee;
                 $hpp[$mpId] = ($hppByMpId[$mpId] ?? 0) + $orderHpp;
             } else {
                 $omzet[$mpId] = $orderOmzet;
                 $bayar[$mpId] = $orderBayar;
                 $total[$mpId] = $orderTotal;
+                $feeMp[$mpId] = $orderFee;
                 $hpp[$mpId] = $orderHpp;
             }
-        }
-
-        $iklanByKontakQuery = DB::table('belanjas')
-            ->selectRaw('sum(belanja_details.harga * belanja_details.jumlah) as potongan, belanjas.kontak_id as kontak_id')
-            ->join('belanja_details', 'belanjas.id', '=', 'belanja_details.belanja_id')
-            ->whereYear('belanjas.created_at', $tahun_skr)
-            ->whereMonth('belanjas.created_at', $bulanNum)
-            ->whereIn('belanja_details.produk_id', $produkIklan);
-        apply_cabang_constraint($iklanByKontakQuery, 'belanjas.cabang_id');
-        $iklanByKontak = $iklanByKontakQuery
-            ->groupBy('belanjas.kontak_id')
-            ->get()
-            ->pluck('potongan', 'kontak_id');
-
-        $iklan = collect();
-        foreach ($marketplaces as $mp) {
-            $iklan[$mp->id] = $iklanByKontak[$mp->kontak_id] ?? 0;
         }
 
         return [
@@ -2087,8 +2080,8 @@ class MarketplaceController extends Controller
             'omzet' => $omzet,
             'bayar' => $bayar,
             'total' => $total,
+            'fee_mp' => $feeMp,
             'hpp' => $hpp,
-            'iklan' => $iklan,
         ];
     }
 
