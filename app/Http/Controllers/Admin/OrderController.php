@@ -258,7 +258,7 @@ class OrderController extends Controller
     public function index(Request $request)
     {
         if ($request->dari == null && $request->sampai == null && $request->nota == null && $request->kontak_id == null && $request->produk_id == null) {
-            $orders = Order::whereNull('marketplace')->orderBy('id', 'desc')->paginate(10);
+            $orders = Order::whereNull('marketplace');
         } else {
             $orders = Order::query()
                 ->leftJoin('order_details', 'orders.id', '=', 'order_details.order_id')
@@ -277,11 +277,21 @@ class OrderController extends Controller
                 })
                 ->select('orders.*')
                 ->whereNull('kontaks.marketplace')
-                ->distinct()
-                ->orderBy('orders.id', 'desc')
-                ->paginate(10)
-                ->appends(['dari' => $request->dari, 'sampai' => $request->sampai, 'nota' => $request->nota, 'kontak_id' => $request->kontak_id, 'produk_id' => $request->produk_id]);
+                ->distinct();
         }
+
+        $orders = $orders
+            ->when($request->status_pembayaran === 'belum_lunas', function ($query) {
+                $query->whereColumn('orders.total', '>', 'orders.bayar');
+            })
+            ->when($request->status_pembayaran === 'lunas', function ($query) {
+                $query->where('orders.total', '>', 0)
+                    ->whereColumn('orders.total', '=', 'orders.bayar');
+            })
+            ->orderBy('orders.id', 'desc')
+            ->paginate(10)
+            ->appends($request->only(['dari', 'sampai', 'nota', 'kontak_id', 'produk_id', 'status_pembayaran']));
+
         return view('admin.orders.index', compact('orders'));
     }
 

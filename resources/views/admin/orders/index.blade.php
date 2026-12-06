@@ -35,15 +35,23 @@
                                 <input type="hidden" id="produkId" name="produk_id">
                             </div>
                         </div>
-                        <div class="col-12 col-md-4 order-field">
+                        <div class="col-12 col-md-6 col-lg-3 order-field">
                             <label for="dari" class="form-label">Dari</label>
                             <input type="date" id="dari" name="dari" class="form-control" value="{{ request('dari') }}">
                         </div>
-                        <div class="col-12 col-md-4 order-field">
+                        <div class="col-12 col-md-6 col-lg-3 order-field">
                             <label for="sampai" class="form-label">Sampai</label>
                             <input type="date" id="sampai" name="sampai" class="form-control" value="{{ request('sampai') }}">
                         </div>
-                        <div class="col-12 col-md-4">
+                        <div class="col-12 col-md-8 col-lg-4 order-field">
+                            <label for="status_pembayaran" class="form-label">Pembayaran</label>
+                            <select id="status_pembayaran" name="status_pembayaran" class="form-control">
+                                <option value="">Semua</option>
+                                <option value="belum_lunas" @selected(request('status_pembayaran') === 'belum_lunas')>Belum Lunas</option>
+                                <option value="lunas" @selected(request('status_pembayaran') === 'lunas')>Lunas</option>
+                            </select>
+                        </div>
+                        <div class="col-12 col-md-4 col-lg-2">
                             <button type="submit" class="btn btn-primary w-100">Filter</button>
                         </div>
                     </div>
