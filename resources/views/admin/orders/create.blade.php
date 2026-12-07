@@ -15,7 +15,7 @@
             </div>
         </div>
         <div class="card-body">
-            <form method="POST" action="{{ route('order.store') }}" enctype="multipart/form-data">
+            <form id="orderForm" method="POST" action="{{ route('order.store') }}" enctype="multipart/form-data">
                 @csrf
                 <div class="form-group mb-3">
                     <label for="nama" class="mb-2">Konsumen</label>
@@ -27,10 +27,13 @@
                         <input type="hidden" id="kontakId" name="kontak_id">
                     </div>
                     @if ($errors->has('kontak_id'))
-                        <div class="invalid-feedback z-10">
+                        <div class="invalid-feedback d-block z-10">
                             {{ $errors->first('kontak_id') }}
                         </div>
                     @endif
+                    <div id="blacklistWarning" class="alert alert-danger mt-2 d-none" role="alert">
+                        Konsumen ini masuk blacklist. Order tidak dapat disimpan.
+                    </div>
                 </div>
                 <div class="form-group mb-3">
                     <label for="nama" class="mb-2">Produk</label>
@@ -236,7 +239,7 @@
                     @endif
                 </div>
                 <div class="form-group">
-                    <button class="btn btn-primary mt-4" type="submit">
+                    <button id="saveOrder" class="btn btn-primary mt-4" type="submit">
                         save
                     </button>
                 </div>
@@ -249,6 +252,20 @@
 <script src="{{ asset('js/autocomplete.min.js') }}"></script>
 <link rel="stylesheet" href="{{ asset('js/autocomplete.css') }}">
     <script>
+        let konsumenBlacklisted = false;
+
+        function setBlacklistStatus(isBlacklisted) {
+            konsumenBlacklisted = Boolean(isBlacklisted);
+            document.getElementById('blacklistWarning').classList.toggle('d-none', !konsumenBlacklisted);
+            document.getElementById('saveOrder').disabled = konsumenBlacklisted;
+        }
+
+        document.getElementById('orderForm').addEventListener('submit', event => {
+            if (konsumenBlacklisted) {
+                event.preventDefault();
+            }
+        });
+
         new Autocomplete('#autocomplete', {
             search: input => {
                 const url = "{{ url('admin/konsumen/api?q=') }}" + `${escape(input)}`;
@@ -264,13 +281,16 @@
                         })
                 })
             },
-            getResultValue: result => result.perusahaan ? result.nama + ' - ' + result.perusahaan : result.nama,
+            getResultValue: result => (result.perusahaan ? result.nama + ' - ' + result.perusahaan : result.nama)
+                + (result.is_blacklisted ? ' [BLACKLIST]' : ''),
             onSubmit: result => {
+                if (!result) return;
                 let kontak = document.getElementById('kontakId');
                 if (kontak.value !== String(result.id)) {
                     clearProduk();
                 }
                 kontak.value = result.id;
+                setBlacklistStatus(result.is_blacklisted);
 
                 let btn = document.getElementById("closeBrg");
                 btn.style.display = "block";
@@ -313,6 +333,7 @@
         })
 
         function clearData() {
+            setBlacklistStatus(false);
             clearProduk();
             let btn = document.getElementById("closeBrg");
             btn.style.display = "none";

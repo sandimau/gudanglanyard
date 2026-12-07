@@ -230,6 +230,7 @@ Route::group(['namespace' => 'App\Http\Controllers'], function()
             Route::patch('/pemakaian/{pemakaian}/update', 'PemakaianController@update')->name('pemakaian.update');
 
             // kontak
+            Route::patch('/kontaks/{kontak}/blacklist', 'KontakController@updateBlacklist')->name('kontaks.blacklist');
             Route::resource('kontaks', 'KontakController');
 
             // produksi

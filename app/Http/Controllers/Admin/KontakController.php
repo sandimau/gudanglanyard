@@ -7,6 +7,7 @@ use App\Models\Ar;
 use App\Models\Cabang;
 use App\Models\Kontak;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 
 class KontakController extends Controller
 {
@@ -85,5 +86,23 @@ class KontakController extends Controller
     {
         $ars = Ar::get();
         return view('admin.kontaks.show', compact('ars', 'kontak'));
+    }
+
+    public function updateBlacklist(Request $request, Kontak $kontak)
+    {
+        abort_if(Gate::denies('kontak_edit'), 403);
+        abort_unless_can_edit_cabang($kontak->cabang_id);
+
+        $validated = $request->validate([
+            'is_blacklisted' => 'required|boolean',
+        ]);
+
+        $kontak->update($validated);
+
+        return redirect()->route('kontaks.index')->withSuccess(
+            $kontak->is_blacklisted
+                ? 'Konsumen berhasil diblacklist. Order baru tidak dapat disimpan.'
+                : 'Blacklist konsumen berhasil dibuka.'
+        );
     }
 }

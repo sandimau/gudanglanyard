@@ -49,15 +49,15 @@ class OrderController extends Controller
         return is_status_advance_only();
     }
 
-    public function apiKonsumen()
+    public function apiKonsumen(Request $request)
     {
-        if (isset($_GET['id'])) {
+        if ($request->has('id')) {
             // Get single konsumen by ID
-            $kontak = Kontak::select('nama', 'id', 'perusahaan')->where('id', $_GET['id'])->first();
+            $kontak = Kontak::select('nama', 'id', 'perusahaan', 'is_blacklisted')->where('id', $request->query('id'))->first();
             return response()->json($kontak);
         } else {
             // Search konsumen by query
-            $kontak = Kontak::select('nama', 'id', 'perusahaan')->where('konsumen', 1)->where('nama', 'LIKE', '%' . $_GET['q'] . '%')->get();
+            $kontak = Kontak::select('nama', 'id', 'perusahaan', 'is_blacklisted')->where('konsumen', 1)->where('nama', 'LIKE', '%' . $request->query('q', '') . '%')->get();
             return response()->json($kontak);
         }
     }
@@ -411,7 +411,7 @@ class OrderController extends Controller
     public function store(Request $request)
     {
         $request->validate([
-            'kontak_id' => 'required',
+            'kontak_id' => 'required|integer',
             'produk_id' => 'required',
             'harga' => 'required',
             'jumlah' => 'required',
@@ -422,6 +422,13 @@ class OrderController extends Controller
 
         $order['kontak_id'] = $request->kontak_id;
         $kontak = Kontak::withoutGlobalScope('cabang')->find($request->kontak_id);
+        if (! $kontak || $kontak->is_blacklisted) {
+            throw ValidationException::withMessages([
+                'kontak_id' => $kontak
+                    ? 'Konsumen ini masuk blacklist. Order tidak dapat disimpan.'
+                    : 'Konsumen tidak tersedia.',
+            ]);
+        }
         $order['cabang_id'] = resolve_cabang_id($kontak->cabang_id ?? null);
         $selection = app(\App\Services\ProdukCustomService::class)->parseSku((string) $request->produk_id);
         $produk = Produk::with('produkModel')->find($selection['produk_id']);

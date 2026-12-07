@@ -22,6 +22,10 @@ class Kontak extends Model
 
     protected $guarded = [];
 
+    protected $casts = [
+        'is_blacklisted' => 'boolean',
+    ];
+
     protected function serializeDate(DateTimeInterface $date)
     {
         return $date->format('Y-m-d H:i:s');

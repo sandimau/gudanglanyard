@@ -39,6 +39,9 @@
                                 </th>
                                 <td>
                                     {{ $kontak->nama }}
+                                    @if ($kontak->is_blacklisted)
+                                        <span class="badge bg-danger">BLACKLIST</span>
+                                    @endif
                                 </td>
                             </tr>
                             <tr>

@@ -32,6 +32,8 @@
                                 <th scope="col">Total Omzet</th>
                                 <th scope="col">Omzet/Bln</th>
                                 <th scope="col">Jenis</th>
+                                <th scope="col">Status Konsumen</th>
+                                <th scope="col">Aksi</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -46,6 +48,29 @@
                                     <td>{{ number_format($kontak->allOmzet) }}</td>
                                     <td>{{ number_format($kontak->monthOmzet) }}</td>
                                     <td>{!! html_entity_decode($kontak->jenis) !!}</td>
+                                    <td>
+                                        @if ($kontak->is_blacklisted)
+                                            <span class="badge bg-danger">BLACKLIST</span>
+                                        @elseif ($kontak->konsumen)
+                                            <span class="badge bg-success">Aktif</span>
+                                        @else
+                                            -
+                                        @endif
+                                    </td>
+                                    <td>
+                                        @can('kontak_edit')
+                                            @if (($kontak->konsumen || $kontak->is_blacklisted) && can_edit_cabang_record($kontak->cabang_id))
+                                                <form method="POST" action="{{ route('kontaks.blacklist', $kontak->id) }}">
+                                                    @csrf
+                                                    @method('patch')
+                                                    <input type="hidden" name="is_blacklisted" value="{{ $kontak->is_blacklisted ? 0 : 1 }}">
+                                                    <button type="submit" class="btn btn-sm {{ $kontak->is_blacklisted ? 'btn-success' : 'btn-danger' }}">
+                                                        {{ $kontak->is_blacklisted ? 'Buka Blacklist' : 'Blacklist' }}
+                                                    </button>
+                                                </form>
+                                            @endif
+                                        @endcan
+                                    </td>
                                 </tr>
                             @endforeach
                         </tbody>
