@@ -90,6 +90,80 @@ class ProdukCustomService
                 $slots[] = $variants;
             }
         }
+        return $this->kombinasiSku($produkId, $slots);
+    }
+
+    /**
+     * Versi batch dari skuOptions() untuk daftar produk (menghindari N+1 saat pencarian).
+     *
+     * @param  array<int,int|string>  $produkIds
+     * @return array<int,array<int,array{sku:string,label:string}>>  produk_id => opsi SKU
+     */
+    public function skuOptionsBatch(array $produkIds): array
+    {
+        $ids = collect($produkIds)->map(fn ($id) => (int) $id)->filter()->unique()->values();
+        if ($ids->isEmpty()) {
+            return [];
+        }
+
+        $customIds = DB::table('produks as p')
+            ->join('produk_models as m', 'm.id', '=', 'p.produk_model_id')
+            ->join('produk_kategoris as k', 'k.id', '=', 'm.kategori_id')
+            ->join('produk_kategori_utamas as u', 'u.id', '=', 'k.kategori_utama_id')
+            ->whereIn('p.id', $ids->all())
+            ->where('u.is_custom', 1)
+            ->where('m.stok', 0)
+            ->pluck('p.id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        if (! $customIds) {
+            return [];
+        }
+
+        $resep = ProdukCustomResep::whereIn('produk_id', $customIds)
+            ->where('jenis', 'bahan')
+            ->orderBy('id')
+            ->get()
+            ->groupBy('produk_id');
+
+        $modelIds = $resep->flatten(1)
+            ->pluck('komponen_model_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values();
+
+        $variants = $modelIds->isEmpty() ? collect() : DB::table('produks')
+            ->whereIn('produk_model_id', $modelIds->all())
+            ->where('status', 1)
+            ->orderBy('id')
+            ->get(['id', 'produk_model_id', 'nama'])
+            ->groupBy(fn ($row) => (int) $row->produk_model_id);
+
+        $out = [];
+        foreach ($customIds as $id) {
+            $rows = $resep->get($id);
+            if (! $rows || $rows->isEmpty()) {
+                continue; // tanpa resep => sama seperti skuOptions(): []
+            }
+
+            $slots = [];
+            foreach ($rows as $baris) {
+                $varian = $variants->get((int) $baris->komponen_model_id, collect());
+                if ($varian->count() > 1) {
+                    $slots[] = $varian;
+                }
+            }
+
+            $out[$id] = $this->kombinasiSku($id, $slots);
+        }
+
+        return $out;
+    }
+
+    /** @param  array<int,\Illuminate\Support\Collection>  $slots */
+    private function kombinasiSku(int $produkId, array $slots): array
+    {
         $combinations = [['ids' => [], 'label' => '']];
         foreach ($slots as $variants) {
             $next = [];

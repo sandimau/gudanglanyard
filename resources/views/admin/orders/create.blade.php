@@ -302,8 +302,11 @@
 
         new Autocomplete('#autocompleteProduk', {
             search: input => {
+                const kontakId = document.getElementById('kontakId')?.value;
                 const url = "{{ url('admin/produk/api') }}?q=" + encodeURIComponent(input)
-                    + "&jual_saja=1";
+                    + "&stok_tersedia=1"
+                    + "&produksi_tanpa_stok=1"
+                    + (kontakId ? "&kontak_id=" + encodeURIComponent(kontakId) : "");
                 return new Promise(resolve => {
                     if (input.length < 1) {
                         return resolve([])

@@ -143,17 +143,20 @@ class OrderController extends Controller
                 })
                 ->get();
             $custom = app(\App\Services\ProdukCustomService::class);
-            $produk = $produk->flatMap(function ($row) use ($custom) {
-                if ((int) $row->is_stok === 1 || ! $custom->isCustom((int) $row->id)) return [$row];
-                $options = $custom->skuOptions((int) $row->id);
+            $opsiCustom = $custom->skuOptionsBatch(
+                $produk->filter(fn ($row) => (int) $row->is_stok !== 1)->pluck('id')->all()
+            );
+            $produk = $produk->flatMap(function ($row) use ($opsiCustom) {
+                if ((int) $row->is_stok === 1) return [$row];
+                $options = $opsiCustom[(int) $row->id] ?? [];
                 // Produk custom lama tetap bisa dijual meski resepnya belum diisi.
                 if (! $options) return [$row];
                 if (count($options) === 1 && $options[0]['label'] === '') return [$row];
                 return collect($options)->map(function ($option) use ($row) {
-                    $copy = clone $row;
-                    $copy->id = $option['sku'];
-                    $copy->varian = trim(($row->varian ?? '') . ' ' . $option['label']);
-                    return $copy;
+                    $data = $row->toArray();
+                    $data['id'] = $option['sku'];
+                    $data['varian'] = trim(($row->varian ?? '') . ' ' . $option['label']);
+                    return (object) $data;
                 });
             })->values();
             return response()->json($produk);

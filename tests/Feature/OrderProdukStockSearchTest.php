@@ -79,6 +79,17 @@ class OrderProdukStockSearchTest extends TestCase
             $table->integer('tahun');
             $table->integer('saldo');
         });
+        Schema::create('produk_custom_reseps', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('produk_id');
+            $table->string('jenis')->default('bahan');
+            $table->unsignedBigInteger('komponen_model_id');
+            $table->decimal('jumlah', 10, 2)->default(1);
+            $table->string('keterangan')->nullable();
+            $table->integer('biaya')->default(0);
+            $table->boolean('per_order')->default(false);
+            $table->timestamps();
+        });
         Schema::create('orders', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('kontak_id')->nullable();
@@ -241,7 +252,66 @@ class OrderProdukStockSearchTest extends TestCase
         $this->assertDatabaseHas('order_details', ['produk_id' => $tersedia, 'nota' => 'ORDER-CABANG']);
     }
 
-    public function test_new_order_shows_and_saves_saleable_products_even_without_stock(): void
+    public function test_order_search_expands_custom_skus_without_query_per_product(): void
+    {
+        $cabang = DB::table('cabangs')->insertGetId(['nama' => 'Pusat', 'kode' => 'PUSAT', 'status' => 1]);
+        $this->withSession(['cabang_id' => $cabang]);
+        $kontak = DB::table('kontaks')->insertGetId(['cabang_id' => $cabang]);
+        $utama = DB::table('produk_kategori_utamas')->insertGetId(['is_custom' => 1]);
+        $kategori = DB::table('produk_kategoris')->insertGetId([
+            'nama' => 'Custom', 'kategori_utama_id' => $utama,
+        ]);
+        $customModel = DB::table('produk_models')->insertGetId([
+            'kategori_id' => $kategori, 'nama' => 'Custom Lanyard', 'harga' => 10000,
+            'jual' => 1, 'produksi' => 1, 'stok' => 0,
+        ]);
+        $komponenModel = DB::table('produk_models')->insertGetId([
+            'kategori_id' => $kategori, 'nama' => 'Komponen', 'harga' => 1000,
+            'jual' => 0, 'produksi' => 0, 'stok' => 1,
+        ]);
+        $merah = DB::table('produks')->insertGetId(['produk_model_id' => $komponenModel, 'nama' => 'Merah', 'status' => 1]);
+        $biru = DB::table('produks')->insertGetId(['produk_model_id' => $komponenModel, 'nama' => 'Biru', 'status' => 1]);
+        DB::table('produks')->insert(['produk_model_id' => $komponenModel, 'nama' => 'Hitam', 'status' => 0]);
+
+        $customIds = [];
+        foreach (['Spesial A', 'Spesial B'] as $nama) {
+            $customId = DB::table('produks')->insertGetId([
+                'produk_model_id' => $customModel, 'nama' => $nama, 'status' => 1,
+            ]);
+            $customIds[] = $customId;
+            DB::table('produk_custom_reseps')->insert([
+                'produk_id' => $customId, 'jenis' => 'bahan', 'komponen_model_id' => $komponenModel,
+                'jumlah' => 1, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            DB::table('produk_custom_reseps')->insert([
+                'produk_id' => $customId, 'jenis' => 'internal', 'komponen_model_id' => 0,
+                'biaya' => 500, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        $queries = 0;
+        DB::listen(function () use (&$queries) {
+            $queries++;
+        });
+
+        $result = $this->getJson('/admin/produk/api?q=Custom&stok_tersedia=1&produksi_tanpa_stok=1&kontak_id=' . $kontak)
+            ->assertOk();
+
+        $expected = [];
+        foreach ($customIds as $customId) {
+            $expected[] = 'CUSTOM_' . $customId . '-' . $merah;
+            $expected[] = 'CUSTOM_' . $customId . '-' . $biru;
+        }
+        $actual = collect($result->json())->pluck('id')->all();
+        sort($expected);
+        sort($actual);
+        $this->assertSame($expected, $actual);
+
+        // Batch: jumlah query tidak bertambah per produk custom.
+        $this->assertLessThan(10, $queries);
+    }
+
+    public function test_new_order_search_hides_products_without_available_stock_but_keeps_made_to_order(): void
     {
         $cabang = DB::table('cabangs')->insertGetId(['nama' => 'Pusat', 'kode' => 'PUSAT', 'status' => 1]);
         $this->withSession(['cabang_id' => $cabang]);
@@ -256,13 +326,36 @@ class OrderProdukStockSearchTest extends TestCase
             'kategori_id' => $kategori, 'nama' => 'Bukan jual', 'harga' => 1000, 'jual' => 0,
         ]);
         $varianBukanJual = DB::table('produks')->insertGetId(['produk_model_id' => $bukanJual, 'nama' => 'Hijau', 'status' => 1]);
+        $modelProduksi = DB::table('produk_models')->insertGetId([
+            'kategori_id' => $kategori, 'nama' => 'Produksi', 'harga' => 1000,
+            'jual' => 1, 'produksi' => 1, 'stok' => 0,
+        ]);
+        $produksiTanpaStok = DB::table('produks')->insertGetId([
+            'produk_model_id' => $modelProduksi, 'nama' => 'Kuning', 'status' => 1,
+        ]);
 
         $autocomplete = file_get_contents(resource_path('views/admin/orders/create.blade.php'));
-        $this->assertStringContainsString('jual_saja=1', $autocomplete);
-        $this->assertStringNotContainsString('stok_tersedia=1', $autocomplete);
+        $this->assertStringContainsString('stok_tersedia=1', $autocomplete);
+        $this->assertStringContainsString('produksi_tanpa_stok=1', $autocomplete);
+        $this->assertStringContainsString('kontak_id', $autocomplete);
+        $this->assertStringNotContainsString('jual_saja=1', $autocomplete);
 
-        $result = $this->getJson('/admin/produk/api?q=Lanyard&jual_saja=1')->assertOk();
-        $this->assertEqualsCanonicalizing([$tanpaStok, $nonaktif], collect($result->json())->pluck('id')->all());
+        // Stok 0 / minus dan varian nonaktif tidak muncul; produk produksi tanpa stok tetap muncul.
+        $result = $this->getJson('/admin/produk/api?q=Lanyard&stok_tersedia=1&produksi_tanpa_stok=1')->assertOk();
+        $this->assertSame([$produksiTanpaStok], collect($result->json())->pluck('id')->all());
+
+        // Setelah ada stok positif, varian stok ikut muncul.
+        $this->mutasi($tanpaStok, $cabang, 2, 0);
+        $result = $this->getJson('/admin/produk/api?q=Lanyard&stok_tersedia=1&produksi_tanpa_stok=1')->assertOk();
+        $this->assertEqualsCanonicalizing(
+            [$tanpaStok, $produksiTanpaStok],
+            collect($result->json())->pluck('id')->all()
+        );
+
+        // Stok minus kembali disembunyikan.
+        $this->mutasi($tanpaStok, $cabang, 0, 5);
+        $result = $this->getJson('/admin/produk/api?q=Lanyard&stok_tersedia=1&produksi_tanpa_stok=1')->assertOk();
+        $this->assertSame([$produksiTanpaStok], collect($result->json())->pluck('id')->all());
 
         DB::table('produksis')->insert([
             ['nama' => 'batal', 'grup' => 'batal'],
