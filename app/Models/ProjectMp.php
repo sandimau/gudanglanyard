@@ -47,6 +47,11 @@ class ProjectMp extends Model
         return $this->hasOne(MarketplaceBuffer::class, 'project_id')->latestOfMany();
     }
 
+    public function shopeeReturns()
+    {
+        return $this->hasMany(ShopeeReturn::class, 'project_mp_id');
+    }
+
     public function chats()
     {
         return $this->hasMany(Chat::class, 'project_mp_id');

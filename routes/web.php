@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\OrderController;
 use App\Http\Controllers\LinkController;
 use App\Http\Controllers\Admin\LinkPageController;
 use App\Http\Controllers\Webhook\ShopeeLivePushController;
+use App\Http\Controllers\Webhook\ShopeeReturnSyncController;
 use App\Http\Controllers\Cron\AsetPenyusutanController;
 
 /*
@@ -44,6 +45,7 @@ Route::get('/shopee/bersihkanBuffer', [\App\Http\Controllers\Webhook\BufferContr
 Route::get('/shopee/updateBufferCancel', [\App\Http\Controllers\Webhook\BufferController::class, 'updateBufferCancel'])->name('webhook.shopee.updateBufferCancel');
 Route::get('/shopee/sync-stok', [\App\Http\Controllers\Webhook\ShopeeStockSyncController::class, 'sync'])->name('webhook.shopee.syncStok');
 Route::get('/shopee/finish-shipped', [\App\Http\Controllers\Webhook\BufferController::class, 'completeShippedOrders'])->name('webhook.shopee.finishShipped');
+Route::get('/shopee/sync-returns', [ShopeeReturnSyncController::class, 'sync'])->name('webhook.shopee.syncReturns');
 
 // Buffer Controller Routes
 Route::prefix('buffer')->name('buffer.')->group(function () {
@@ -390,6 +392,13 @@ Route::group(['namespace' => 'App\Http\Controllers'], function()
             Route::get('/komplain/{komplain}', 'KomplainController@show')->name('komplain.show');
             Route::patch('/komplain/{komplain}/approve', 'KomplainController@approve')->name('komplain.approve');
             Route::patch('/komplain/{komplain}/reject', 'KomplainController@reject')->name('komplain.reject');
+
+            // retur Shopee
+            Route::middleware('can:marketplace_access')->group(function () {
+                Route::get('/shopee-returns', 'ShopeeReturnController@index')->name('shopeeReturn.index');
+                Route::post('/shopee-returns/sync', 'ShopeeReturnController@sync')->name('shopeeReturn.sync');
+                Route::get('/shopee-returns/{shopeeReturn}', 'ShopeeReturnController@show')->name('shopeeReturn.show');
+            });
 
             //marketplaces
             Route::resource('marketplaces', 'MarketplaceController');

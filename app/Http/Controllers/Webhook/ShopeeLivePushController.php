@@ -3,6 +3,10 @@
 namespace App\Http\Controllers\Webhook;
 
 use App\Models\Marketplace;
+use App\Models\ProjectMp;
+use App\Models\ShopeeReturn;
+use App\Services\ShopeeReturnService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -223,6 +227,12 @@ class ShopeeLivePushController extends Controller
         $hasil = request()->all();
 
         try {
+            // Push retur punya bentuk data berbeda dari push order. Kalau
+            // diproses sebagai order, status buffer order bisa rusak.
+            if ($this->handleReturnPush($hasil)) {
+                return response('', 200);
+            }
+
             $nota = $hasil['data']['ordersn'] ?? null;
 
             if ($nota) {
@@ -244,6 +254,110 @@ class ShopeeLivePushController extends Controller
 
         // Shopee mengharapkan response 2xx dengan body kosong
         return response('', 200);
+    }
+
+    /**
+     * Simpan notifikasi return_updates_push. Detail item & pengembalian stok
+     * dikerjakan cron shopee:sync-returns supaya webhook tetap cepat.
+     */
+    private function handleReturnPush(array $hasil): bool
+    {
+        $data = $hasil['data'] ?? null;
+
+        if (!is_array($data)) {
+            return false;
+        }
+
+        $returnSn = trim((string) ($data['return_sn'] ?? $data['returnsn'] ?? ''));
+
+        if ($returnSn === '') {
+            return false;
+        }
+
+        $shopId = $hasil['shop_id'] ?? ($data['shop_id'] ?? null);
+        $marketplace = Marketplace::withoutGlobalScope('cabang')
+            ->where('shop_id', $shopId)
+            ->first();
+
+        $orderSn = trim((string) ($data['order_sn'] ?? $data['ordersn'] ?? ''));
+        $orderSn = $orderSn !== '' ? $orderSn : null;
+        $status = strtoupper(trim((string) ($data['status'] ?? '')));
+
+        $project = $orderSn
+            ? ProjectMp::withoutGlobalScope('cabang')->where('nota', $orderSn)->first()
+            : null;
+
+        $existing = ShopeeReturn::withoutGlobalScope('cabang')
+            ->where('return_sn', $returnSn)
+            ->first();
+
+        $statusChanged = $existing && $status !== ''
+            && strtoupper((string) $existing->status) !== $status;
+
+        $attrs = [
+            'cabang_id' => $marketplace?->cabang_id ?? $project?->cabang_id ?? $existing?->cabang_id,
+            'marketplace_id' => $marketplace?->id ?? $existing?->marketplace_id,
+            'project_mp_id' => $project?->id ?? $existing?->project_mp_id,
+            'shop_id' => $shopId ?? $existing?->shop_id,
+            'order_sn' => $orderSn ?? $existing?->order_sn,
+            'nota' => $project?->nota ?? $orderSn ?? $existing?->nota,
+            'status' => $status ?: $existing?->status,
+            'return_solution' => $data['return_solution'] ?? $existing?->return_solution,
+            'refund_amount' => $data['refund_amount'] ?? $existing?->refund_amount,
+            'currency' => $data['currency'] ?? $existing?->currency,
+            'buyer_username' => $data['buyer_username'] ?? $existing?->buyer_username,
+            'tracking_number' => $data['tracking_number'] ?? $existing?->tracking_number,
+            'logistics_status' => $data['logistics_status'] ?? $existing?->logistics_status,
+            'shopee_update_time' => $this->pushTimestamp($data['update_time'] ?? null) ?? $existing?->shopee_update_time,
+            'last_synced_at' => now(),
+        ];
+
+        if (!$existing) {
+            $attrs['shopee_create_time'] = $this->pushTimestamp($data['create_time'] ?? null);
+        }
+
+        if ($statusChanged) {
+            // Minta cron mengambil detail terbaru sebelum stok dikembalikan.
+            $attrs['detail_synced_at'] = null;
+        }
+
+        $raw = $existing?->raw_payload ?? [];
+        $raw['push'] = $hasil;
+        $attrs['raw_payload'] = $raw;
+
+        if ($existing) {
+            $existing->forceFill($attrs)->save();
+            $return = $existing;
+        } else {
+            $return = ShopeeReturn::withoutGlobalScope('cabang')->create($attrs);
+        }
+
+        app(ShopeeReturnService::class)->refreshProjectReturnFlag($return->order_sn);
+
+        Log::channel('shopee')->info('Shopee Return Push', [
+            'return_sn' => $returnSn,
+            'order_sn' => $orderSn,
+            'status' => $status,
+        ]);
+
+        return true;
+    }
+
+    private function pushTimestamp($value): ?Carbon
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        if (is_numeric($value)) {
+            return Carbon::createFromTimestamp((int) $value);
+        }
+
+        try {
+            return Carbon::parse((string) $value);
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 
     /**

@@ -24,6 +24,7 @@
 
     $activeMarketplaceAnalisa = request()->is('admin/analisaMarketplace*');
     $activeMarketplaceSyncStok = request()->is('admin/marketplaceSyncStok*');
+    $activeShopeeReturns = request()->is('admin/shopee-returns*');
     $activeAnalisaBeban = request()->is('admin/analisa/beban*');
     $activeAnalisaOperasional = request()->is('admin/analisa/operasional*');
     $activeAnalisaStok = request()->is('admin/analisa/stok*');
@@ -34,7 +35,7 @@
         $navOpen('admin/akunKategoris*', 'admin/akunDetails*', 'admin/belanja*', 'admin/hutang*', 'admin/kas', 'admin/pembayaran*', 'admin/aset-tetap*') ||
         $activeBelumLunas;
     $openMarketplace =
-        $navOpen('admin/projectmp*', 'admin/marketplaceProduk*', 'admin/marketplaces*', 'admin/marketplaceSyncStok*') ||
+        $navOpen('admin/projectmp*', 'admin/marketplaceProduk*', 'admin/marketplaces*', 'admin/marketplaceSyncStok*', 'admin/shopee-returns*') ||
         $activeMarketplaceAnalisa;
     $openInventory = $navOpen(
         'admin/produk-kategori-utama*',
@@ -281,6 +282,15 @@
                                 <use xlink:href="{{ asset('icons/coreui.svg#cil-folder-open') }}"></use>
                             </svg>
                             {{ __('Arsip Order') }}
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {{ $activeShopeeReturns ? 'active' : '' }}"
+                            href="{{ route('shopeeReturn.index') }}">
+                            <svg class="nav-icon">
+                                <use xlink:href="{{ asset('icons/coreui.svg#cil-reload') }}"></use>
+                            </svg>
+                            {{ __('Retur Shopee') }}
                         </a>
                     </li>
                 @endcan

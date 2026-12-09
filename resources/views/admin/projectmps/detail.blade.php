@@ -41,6 +41,13 @@
                                 </span>
                             @endif
                             <span class="projectmp-nota">{{ $projectMp->nota }}</span>
+                            @if (!empty($projectMp->retur_status) || (int) $projectMp->retur === 1)
+                                <a href="{{ route('shopeeReturn.index', ['q' => $projectMp->nota]) }}"
+                                    class="badge {{ (int) $projectMp->retur === 1 ? 'bg-danger' : 'bg-warning text-dark' }} text-decoration-none"
+                                    title="Lihat retur Shopee">
+                                    Retur{{ $projectMp->retur_status ? ': ' . $projectMp->retur_status : '' }}
+                                </a>
+                            @endif
                             <button type="button" class="btn btn-sm btn-light border copy-drive-link"
                                 data-copy-text="{{ $judulProject }}" title="Salin judul">
                                 <i class='bx bx-copy'></i>
