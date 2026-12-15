@@ -66,47 +66,34 @@ class Belanja extends Model
 
     public function relasiHutang()
     {
-        return $this->hasOne(Hutang::class, 'kontak_id', 'kontak_id')
+        return $this->hasOne(Hutang::class, 'detail_id')
             ->where('jenis', 'belanja')
-            ->where('jumlah', $this->total)
-            ->where('tanggal', $this->tanggal_beli)
             ->with('details');
     }
 
     public function getHutangAttribute()
     {
-        $hutang = $this->relasiHutang;
-        if ($hutang && $hutang->sisa > 0) {
-            return $hutang->sisa;
-        }
-        return 0;
+        return $this->sisa_hutang;
     }
 
     public function getStatusHutangAttribute()
     {
-        $hutang = $this->relasiHutang;
-        if ($hutang && $hutang->sisa > 0) {
-            return 'belum_lunas';
-        }
-        return 'lunas';
+        return $this->sisa_hutang > 0 ? 'belum_lunas' : 'lunas';
     }
 
     public function getTotalBayarAttribute()
     {
-        $hutang = $this->relasiHutang;
-        if ($hutang) {
-            return $hutang->total_bayar;
-        }
-        return 0;
+        return round((float) $this->pembayaran + $this->total_cicilan, 2);
+    }
+
+    public function getTotalCicilanAttribute()
+    {
+        return (float) ($this->relasiHutang?->total_bayar ?? 0);
     }
 
     public function getSisaHutangAttribute()
     {
-        $hutang = $this->relasiHutang;
-        if ($hutang) {
-            return $hutang->sisa;
-        }
-        return 0;
+        return max(0, round((float) $this->total - $this->total_bayar, 2));
     }
 
     public function getPersentaseBayarAttribute()

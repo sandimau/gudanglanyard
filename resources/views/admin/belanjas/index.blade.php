@@ -63,9 +63,9 @@
                                 <th>supplier</th>
                                 <th>produk</th>
                                 <th>total</th>
-                                @can('belanja_delete')
+                                @canany(['belanja_edit', 'belanja_delete'])
                                     <th>action</th>
-                                @endcan
+                                @endcanany
                             </tr>
                         </thead>
                         <tbody>
@@ -81,15 +81,19 @@
                                             <span>-</span>
                                         @endif
                                     </td>
-                                    <td>{{ date('d-m-Y', strtotime($belanja->created_at)) }}</td>
+                                    <td>{{ date('d-m-Y', strtotime($belanja->tanggal_beli ?? $belanja->created_at)) }}</td>
                                     <td>{{ $belanja->nota }}</td>
                                     <td>{{ $belanja->kontak->nama }}</td>
                                     <td><a href="{{ route('belanja.detail', $belanja->id) }}">{{ $belanja->produk }}</a>
                                     </td>
                                     <td>{{ number_format($belanja->total, 0, ',', '.') }}</td>
-                                    @can('belanja_delete')
+                                    @canany(['belanja_edit', 'belanja_delete'])
                                         <td>
                                             <div class="d-flex gap-1">
+                                                @can('belanja_edit')
+                                                    <a href="{{ route('belanja.edit', $belanja->id) }}" class="btn btn-warning btn-sm">Edit</a>
+                                                @endcan
+                                                @can('belanja_delete')
                                                 <form action="{{ route('belanja.destroy', $belanja->id) }}" method="post"
                                                     onsubmit="return confirm('Yakin ingin menghapus data ini?')">
                                                     @csrf
@@ -97,9 +101,10 @@
                                                     <button type="submit" class="btn btn-danger btn-sm"><i
                                                             class='bx bx-trash'></i></button>
                                                 </form>
+                                                @endcan
                                             </div>
                                         </td>
-                                    @endcan
+                                    @endcanany
                                 </tr>
                             @endforeach
                         </tbody>

@@ -10,6 +10,9 @@ use App\Models\HutangDetail;
 use App\Services\Accounting\AsetAkunService;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class HutangController extends Controller
 {
@@ -100,78 +103,55 @@ class HutangController extends Controller
     public function bayarStore(Request $request)
     {
         $validated = $request->validate([
-            'hutang_id' => 'required',
-            'akun_detail_id' => 'required',
+            'hutang_id' => 'required|integer|exists:hutangs,id',
+            'akun_detail_id' => ['required', Rule::exists('akun_details', 'id')->where('akun_kategori_id', 1)->whereNull('deleted_at')],
             'tanggal' => 'required|date',
-            'jumlah' => 'required|numeric',
+            'jumlah' => 'required|numeric|gt:0',
             'keterangan' => 'required|string',
         ]);
 
-        $hutang = Hutang::find($validated['hutang_id']);
+        $hutang = DB::transaction(function () use ($validated) {
+            // Kunci yang sama dipakai saat edit belanja agar cicilan tidak melampaui sisa.
+            $hutang = Hutang::whereKey($validated['hutang_id'])->lockForUpdate()->firstOrFail();
+            $sisa = round($hutang->jumlah - $hutang->details()->sum('jumlah'), 2);
+            if ((float) $validated['jumlah'] > $sisa) {
+                throw ValidationException::withMessages(['jumlah' => 'Pembayaran melebihi sisa hutang/piutang. Sisa: Rp ' . number_format(max(0, $sisa), 2, ',', '.')]);
+            }
+            $jenis = $hutang->jenis;
+            $label = match ($jenis) {
+                'belanja' => 'Bayar Belanja ke ',
+                'belanja produksi' => 'Bayar Belanja Produksi ke ',
+                'aset' => 'Bayar Hutang Aset ke ',
+                'hutang' => 'Bayar Hutang ke ',
+                'piutang' => 'Bayar Piutang dari ',
+                default => throw ValidationException::withMessages(['hutang_id' => 'Jenis hutang tidak didukung.']),
+            };
+            $keterangan = $label . ($hutang->kontak?->nama ?? '-');
+            HutangDetail::create($validated + ['user_id' => auth()->id()]);
 
-        HutangDetail::create($validated);
-
-        if ($request->jenis == 'aset') {
-            $akunHutangId = $hutang->akun_detail_id
-                ?: app(AsetAkunService::class)->hutangUsaha()->id;
-
-            $keterangan = 'Bayar Hutang Aset ke ' . $hutang->kontak->nama;
-
-            BukuBesar::create([
-                'akun_detail_id' => $akunHutangId,
-                'kode' => 'htg',
-                'debet' => $validated['jumlah'],
-                'kredit' => 0,
-                'ket' => $keterangan,
-                'detail_id' => $hutang->id,
-            ]);
-
+            if ($jenis === 'aset') {
+                BukuBesar::create([
+                    'akun_detail_id' => $hutang->akun_detail_id ?: app(AsetAkunService::class)->hutangUsaha()->id,
+                    'kode' => 'htg', 'debet' => $validated['jumlah'], 'kredit' => 0,
+                    'ket' => $keterangan, 'detail_id' => $hutang->id,
+                ]);
+            }
             BukuBesar::create([
                 'akun_detail_id' => $validated['akun_detail_id'],
-                'kode' => 'htg',
-                'debet' => 0,
-                'kredit' => $validated['jumlah'],
+                'kode' => $jenis === 'piutang' ? 'ptg' : ($jenis === 'belanja' ? 'blj' : 'htg'),
+                'debet' => $jenis === 'piutang' ? $validated['jumlah'] : 0,
+                'kredit' => $jenis === 'piutang' ? 0 : $validated['jumlah'],
                 'ket' => $keterangan,
-                'detail_id' => $hutang->id,
+                'detail_id' => $jenis === 'belanja' ? $hutang->detail_id : $hutang->id,
             ]);
 
-            return redirect()->route('hutang.bayar', $hutang)
-                ->with('success', 'Hutang aset berhasil dibayar');
-        }
+            return $hutang;
+        });
 
-        if (request()->jenis == 'belanja') {
-            $keterangan = 'Bayar Belanja ke ' . $hutang->kontak->nama;
-            $kode = 'blj';
-            $debet = 0;
-            $kredit = $validated['jumlah'];
-        }
-
-        if ($request->jenis == 'hutang') {
-            $keterangan = 'Bayar Hutang ke ' . $hutang->kontak->nama;
-            $kode = 'htg';
-            $debet = 0;
-            $kredit = $validated['jumlah'];
-        }
-
-        if ($request->jenis == 'piutang') {
-            $keterangan = 'Bayar Piutang dari ' . $hutang->kontak->nama;
-            $kode = 'ptg';
-            $debet = $validated['jumlah'];
-            $kredit = 0;
-        }
-
-        BukuBesar::create([
-            'akun_detail_id' => $validated['akun_detail_id'],
-            'kode' => $kode,
-            'debet' => $debet,
-            'kredit' => $kredit,
-            'ket' => $keterangan,
-            'detail_id' => $request->jenis == 'belanja' ? $hutang->detail_id : $hutang->id,
-        ]);
-
-        $message = match ($request->jenis) {
+        $message = match ($hutang->jenis) {
             'piutang' => 'Piutang berhasil dibayar',
             'hutang' => 'Hutang berhasil dibayar',
+            'aset' => 'Hutang aset berhasil dibayar',
             default => 'Pembayaran berhasil disimpan',
         };
 

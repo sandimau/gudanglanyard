@@ -294,7 +294,7 @@ class LaporanController extends Controller
         $thn = $pilihan_parts[0];
         $bln = $pilihan_parts[1];
 
-        $belanjas = Belanja::with('kontak')
+        $belanjas = Belanja::with('kontak', 'relasiHutang.details')
             ->whereYear('tanggal_beli', $thn)
             ->whereMonth('tanggal_beli', $bln)
             ->whereHas('belanjaDetail.produk.produkModel', function ($query) {

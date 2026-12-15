@@ -1,32 +1,43 @@
 @extends('layouts.app')
 
 @section('title')
-    Create Belanjas
+    {{ isset($belanja) ? 'Edit Belanja' : 'Create Belanjas' }}
 @endsection
 
 @section('content')
+    @php
+        $details = isset($belanja) ? $belanja->belanjaDetail->values() : collect();
+        $rowCount = max(9, count(old('barang_beli_id', [])), $details->count() + (isset($belanja) ? 3 : 0));
+        $diskon = isset($belanja) ? max(0, $details->sum(fn ($item) => $item->harga * $item->jumlah) - $belanja->total) : 0;
+    @endphp
     <div class="card">
         <div class="card-header">
             <div class="d-flex justify-content-between align-items-center">
                 <div>
-                    <h5 class="card-title">tambah belanja</h5>
+                    <h5 class="card-title">{{ isset($belanja) ? 'Edit belanja' : 'tambah belanja' }}</h5>
                 </div>
                 <a href="{{ route('belanja.index') }}" class="btn btn-success ">back</a>
             </div>
         </div>
         <div class="card-body">
-            <form method="POST" action="{{ route('belanja.store') }}" enctype="multipart/form-data">
+            @include('layouts.includes.messages')
+            <form method="POST" action="{{ isset($belanja) ? route('belanja.update', $belanja->id) : route('belanja.store') }}" enctype="multipart/form-data">
                 @csrf
+                @isset($belanja)
+                    @method('PUT')
+                    <p class="text-muted">Perubahan stok dicatat sebagai selisih. HPP transaksi historis tidak dihitung ulang.</p>
+                @endisset
                 <div class="row">
                     <div class="col-lg-6">
                         <div class="form-group mb-3">
                             <label for="nama" class="mb-2">Supplier</label>
                             <div id="autocomplete" class="autocomplete">
                                 <input class="autocomplete-input {{ $errors->has('kontak_id') ? 'is-invalid' : '' }}"
-                                    placeholder="cari supplier" aria-label="cari kontak">
+                                    placeholder="cari supplier" aria-label="cari kontak" name="supplier_nama"
+                                    value="{{ old('supplier_nama', isset($belanja) ? optional($belanja->kontak)->nama : '') }}">
                                 <span id="closeBrg"></span>
                                 <ul class="autocomplete-result-list"></ul>
-                                <input type="hidden" id="kontakId" name="kontak_id">
+                                <input type="hidden" id="kontakId" name="kontak_id" value="{{ old('kontak_id', $belanja->kontak_id ?? '') }}">
                             </div>
                             @if ($errors->has('kontak_id'))
                                 <div class="invalid-feedback z-10">
@@ -39,6 +50,10 @@
                         <div class="mb-3">
                             <label for="formFile" class="form-label">bon</label>
                             <input class="form-control" type="file" id="formFile" name="gambar">
+                            @if (isset($belanja) && $belanja->gambar)
+                                <a href="{{ asset('uploads/belanja/' . $belanja->gambar) }}" target="_blank">Lihat bon saat ini</a>
+                                <small class="d-block">Kosongkan jika bon tidak diganti.</small>
+                            @endif
                         </div>
                     </div>
                 </div>
@@ -47,14 +62,14 @@
                         <div class="form-group mb-3">
                             <div class="input-group mb-3"><span class="input-group-text" id="basic-addon3">no nota</span>
                                 <input class="form-control" id="basic-url" type="text" name="nota"
-                                    aria-describedby="basic-addon3">
+                                    aria-describedby="basic-addon3" value="{{ old('nota', $belanja->nota ?? '') }}">
                             </div>
                         </div>
                     </div>
                     <div class="col-lg-6">
                         <div class="form-group mb-3">
                             <input class="form-control {{ $errors->has('tanggal_beli') ? 'is-invalid' : '' }}"
-                                type="date" name="tanggal_beli" id="tanggal_beli" value="<?php echo date('Y-m-d'); ?>">
+                                type="date" name="tanggal_beli" id="tanggal_beli" value="{{ old('tanggal_beli', isset($belanja) ? \Illuminate\Support\Carbon::parse($belanja->tanggal_beli)->format('Y-m-d') : date('Y-m-d')) }}">
                             @if ($errors->has('tanggal_beli'))
                                 <div class="invalid-feedback">
                                     {{ $errors->first('tanggal_beli') }}
@@ -75,33 +90,34 @@
                                 </tr>
                             </thead>
                             <tbody id="table_body">
-                                @for ($i = 1; $i < 10; $i++)
+                                @for ($i = 1; $i <= $rowCount; $i++)
+                                    @php($detail = $details->get($i - 1))
                                     <tr>
                                         <td>
                                             <div id="autocomplete{{ $i }}" class="autocomplete">
                                                 <input id="hasilInput{{ $i }}" class="autocomplete-input"
-                                                    value="{{ old('hasilInput.' . $i) }}" />
+                                                    name="hasilInput[]" value="{{ old('hasilInput.' . ($i - 1), optional(optional($detail)->produk)->namaLengkap) }}" />
                                                 <ul class="autocomplete-result-list"></ul>
                                             </div>
                                             <input type="hidden" name="barang_beli_id[]" id="dataBarang{{ $i }}"
-                                                value="{{ old('barang_beli_id.' . $i) }}">
-                                            <span id="closeBarang{{ $i }}"></span>
+                                                value="{{ old('barang_beli_id.' . ($i - 1), optional($detail)->produk_id) }}">
+                                            <span id="closeBarang{{ $i }}"><button onclick="clearAuto({{ $i }})" type="button" class="btn btn-sm btn-warning">×</button></span>
                                         </td>
                                         <td>
                                             <input id="ket{{ $i }}" name="keterangan[]" class="form-control"
-                                                type="text" value="{{ old('keterangan.' . $i) }}" />
+                                                type="text" value="{{ old('keterangan.' . ($i - 1), optional($detail)->keterangan) }}" />
                                         </td>
                                         <td>
                                             <input id="satuan{{ $i }}" readonly class="form-control"
-                                                type="text" value="{{ old('satuan.' . $i) }}" />
+                                                name="satuan[]" type="text" value="{{ old('satuan.' . ($i - 1), optional(optional(optional($detail)->produk)->produkModel)->satuan) }}" />
                                         </td>
                                         <td>
                                             <input id="jumlah{{ $i }}" name="jumlah[]" step=".01"
-                                                class="form-control" type="number" value="{{ old('jumlah.' . $i) }}" />
+                                                onchange="updateHarga({{ $i }})" class="form-control" type="number" value="{{ old('jumlah.' . ($i - 1), optional($detail)->jumlah) }}" />
                                         </td>
                                         <td>
                                             <input id="harga{{ $i }}" name="harga[]" class="form-control"
-                                                step=".01" type="number" value="{{ old('harga.' . $i) }}" />
+                                                onchange="updateHarga({{ $i }})" step=".01" type="number" value="{{ old('harga.' . ($i - 1), optional($detail)->harga) }}" />
                                         </td>
                                         <td>
                                             <input id="subtotal{{ $i }}" readonly
@@ -122,7 +138,7 @@
                                     </td>
                                     <td class="text-right">
                                         <input onchange="updateSubTotal()" id="diskon" name="diskon"
-                                            class="form-control text-right" type="number" />
+                                            class="form-control text-right" type="number" step=".01" value="{{ old('diskon', $diskon) }}" />
                                     </td>
                                 </tr>
                                 <tr>
@@ -135,7 +151,7 @@
                                     </td>
                                     <td class="text-right">
                                         <input id="total" name="total" class="form-control text-right"
-                                            type="number" readonly />
+                                            type="number" step=".01" readonly />
                                     </td>
                                 </tr>
                                 <tr>
@@ -144,12 +160,13 @@
                                     <td></td>
                                     <td></td>
                                     <td class="text-right">
-                                        <b><span>Pembayaran</span></b> <br>
+                                        <b><span>Pembayaran awal</span></b> <br>
                                     </td>
                                     <td class="text-right">
                                         <input id="pembayaran" name="pembayaran" onchange="updatePembayaran()"
                                             class="form-control text-right {{ $errors->has('pembayaran') ? 'is-invalid' : '' }}"
-                                            type="number" value="0" />
+                                            type="number" step=".01" value="{{ old('pembayaran', $belanja->pembayaran ?? 0) }}" />
+                                        <small>Pembayaran saat belanja, tidak termasuk cicilan di menu hutang.</small>
                                         @if ($errors->has('pembayaran'))
                                             <div class="invalid-feedback">
                                                 {{ $errors->first('pembayaran') }}
@@ -157,6 +174,22 @@
                                         @endif
                                     </td>
                                 </tr>
+                                @isset($belanja)
+                                    <tr>
+                                        <td colspan="5" class="text-end">Cicilan sudah dibayar</td>
+                                        <td><input id="cicilan" class="form-control" readonly value="{{ $belanja->total_cicilan }}"></td>
+                                    </tr>
+                                    <tr>
+                                        <td colspan="5" class="text-end">Sisa hutang setelah perubahan</td>
+                                        <td>
+                                            <input id="sisaHutang" class="form-control" readonly>
+                                            <small id="statusPembayaran"></small>
+                                            @if ($belanja->relasiHutang)
+                                                <a class="d-block" href="{{ route('hutang.bayar', $belanja->relasiHutang->id) }}">Lihat / bayar cicilan</a>
+                                            @endif
+                                        </td>
+                                    </tr>
+                                @endisset
                                 <tr>
                                     <td></td>
                                     <td></td>
@@ -172,7 +205,7 @@
                                                 name="akun_detail_id" id="akun_detail_id">
                                                 @foreach ($kas as $id => $entry)
                                                     <option value="{{ $id }}"
-                                                        {{ old('akun_detail_id') == $id ? 'selected' : '' }}>
+                                                        {{ old('akun_detail_id', $belanja->akun_detail_id ?? null) == $id ? 'selected' : '' }}>
                                                         {{ $entry }}</option>
                                                 @endforeach
                                             </select>
@@ -239,7 +272,7 @@
             idProduk.value = null;
         }
 
-        for (let i = 1; i < 10; i++) {
+        for (let i = 1; i <= {{ $rowCount }}; i++) {
             new Autocomplete('#autocomplete' + i, {
                 search: input => {
                     const url = "{{ url('admin/produkBeli/api?q=') }}" + `${escape(input)}`;
@@ -295,6 +328,7 @@
                     btn.style.display = "block";
                     btn.innerHTML =
                         `<button onclick="clearAuto(${i})" type="button" class="btn rounded-pill btn-sm btn-warning"><i class='bx bx-x-circle' ></i></button>`;
+                    updateHarga(i);
                 },
             })
         }
@@ -346,7 +380,7 @@
 
         function updateSubTotal() {
             let sum = [];
-            for (let i = 1; i < 10; i++) {
+            for (let i = 1; i <= {{ $rowCount }}; i++) {
                 let subtotal = document.getElementById("subtotal" + i);
                 if (subtotal.value != '') {
                     sum.push(parseFloat(subtotal.value));
@@ -356,6 +390,7 @@
             // let pembayaran = document.getElementById('pembayaran');
             let diskon = document.getElementById('diskon');
             total.value = sum.reduce((a, b) => a + b, 0) - diskon.value;
+            updateSisaHutang();
             // pembayaran.value = sum.reduce((a, b) => a + b, 0) - diskon.value;
         }
 
@@ -366,7 +401,24 @@
             } else {
                 document.getElementById('kasContainer').style.display = 'none';
             }
+            updateSisaHutang();
         }
+
+        function updateSisaHutang() {
+            const sisaInput = document.getElementById('sisaHutang');
+            if (!sisaInput) return;
+            const sisa = Math.round(((parseFloat(document.getElementById('total').value) || 0)
+                - (parseFloat(document.getElementById('pembayaran').value) || 0)
+                - (parseFloat(document.getElementById('cicilan').value) || 0)) * 100) / 100;
+            sisaInput.value = sisa;
+            document.getElementById('statusPembayaran').textContent = sisa < 0
+                ? 'Pembayaran melebihi total. Periksa pembayaran awal dan cicilan.'
+                : (sisa === 0 ? 'Lunas' : 'Belum lunas');
+        }
+        for (let i = 1; i <= {{ $rowCount }}; i++) {
+            updateHarga(i);
+        }
+        updatePembayaran();
     </script>
     <style>
         #autocomplete,
@@ -398,7 +450,7 @@
             border: solid 1px red;
         }
     </style>
-    @for ($i = 1; $i < 10; $i++)
+    @for ($i = 1; $i <= $rowCount; $i++)
         <style>
             #closeBarang{{ $i }} {
                 position: relative;
