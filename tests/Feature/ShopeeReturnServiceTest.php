@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Middleware\LoadSistemConfig;
 use App\Models\ProjectMp;
 use App\Models\ShopeeReturn;
 use App\Services\ShopeeReturnService;
@@ -87,18 +88,28 @@ class ShopeeReturnServiceTest extends TestCase
             $table->timestamps();
         });
 
+        Schema::create('marketplaces', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('cabang_id');
+            $table->string('shop_id');
+        });
+
         Schema::create('shopee_returns', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('cabang_id')->nullable();
             $table->unsignedBigInteger('marketplace_id')->nullable();
             $table->unsignedBigInteger('project_mp_id')->nullable();
             $table->string('shop_id')->nullable();
-            $table->string('return_sn');
+            $table->string('return_sn')->unique();
             $table->string('order_sn')->nullable();
             $table->string('nota')->nullable();
             $table->string('status')->nullable();
             $table->string('return_solution')->nullable();
             $table->decimal('refund_amount', 15, 2)->nullable();
+            $table->string('currency')->nullable();
+            $table->string('buyer_username')->nullable();
+            $table->string('tracking_number')->nullable();
+            $table->string('logistics_status')->nullable();
             $table->json('items')->nullable();
             $table->json('raw_payload')->nullable();
             $table->timestamp('shopee_create_time')->nullable();
@@ -109,6 +120,60 @@ class ShopeeReturnServiceTest extends TestCase
             $table->string('stock_restore_note')->nullable();
             $table->timestamps();
         });
+    }
+
+    public function test_return_push_stores_distinct_returns_and_uses_the_nested_status(): void
+    {
+        $this->withoutMiddleware(LoadSistemConfig::class);
+
+        $marketplaceId = DB::table('marketplaces')->insertGetId([
+            'cabang_id' => 1,
+            'shop_id' => '1125986111',
+        ]);
+        $project = ProjectMp::create([
+            'cabang_id' => 1,
+            'nota' => '261205430H68EX',
+        ]);
+
+        $payload = [
+            'code' => 29,
+            'shop_id' => 1125986111,
+            'timestamp' => 1797491035,
+            'data' => [
+                'order_sn' => '261205430H68EX',
+                'return_sn' => '26121705CEPQXV0',
+                'updated_values' => [[
+                    'update_field' => 'return_status',
+                    'old_value' => 'PROCESSING',
+                    'new_value' => 'CANCELLED',
+                    'update_time' => 1797491035,
+                ]],
+            ],
+        ];
+
+        $this->postJson('/webhook/shopee/push', $payload)->assertOk();
+        $this->postJson('/webhook/shopee/push', $payload)->assertOk();
+
+        $return = ShopeeReturn::where('return_sn', '26121705CEPQXV0')->sole();
+        $this->assertSame('CANCELLED', $return->status);
+        $this->assertSame(1797491035, $return->shopee_update_time->timestamp);
+        $this->assertSame($marketplaceId, (int) $return->marketplace_id);
+        $this->assertSame($project->id, (int) $return->project_mp_id);
+        $this->assertSame('CANCELLED', $project->fresh()->retur_status);
+
+        $payload['data']['updated_values'][0]['new_value'] = 'PROCESSING';
+        $payload['data']['updated_values'][0]['update_time'] = 1797491034;
+        $this->postJson('/webhook/shopee/push', $payload)->assertOk();
+        $this->assertSame('CANCELLED', $return->fresh()->status);
+
+        $payload['data']['return_sn'] = '26121705CEPQXV1';
+        $this->postJson('/webhook/shopee/push', $payload)->assertOk();
+
+        $this->assertDatabaseCount('shopee_returns', 2);
+        $this->assertDatabaseHas('shopee_returns', [
+            'return_sn' => '26121705CEPQXV1',
+            'status' => 'PROCESSING',
+        ]);
     }
 
     public function test_project_flag_is_set_only_when_return_is_completed(): void

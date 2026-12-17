@@ -232,7 +232,16 @@ class ShopeeLivePushController extends Controller
             if ($this->handleReturnPush($hasil)) {
                 return response('', 200);
             }
+        } catch (\Exception $e) {
+            Log::channel('shopee')->error('Shopee Return Push Error', [
+                'error' => $e->getMessage(),
+                'body' => $hasil,
+            ]);
 
+            return response('', 500);
+        }
+
+        try {
             $nota = $hasil['data']['ordersn'] ?? null;
 
             if ($nota) {
@@ -281,7 +290,12 @@ class ShopeeLivePushController extends Controller
 
         $orderSn = trim((string) ($data['order_sn'] ?? $data['ordersn'] ?? ''));
         $orderSn = $orderSn !== '' ? $orderSn : null;
-        $status = strtoupper(trim((string) ($data['status'] ?? '')));
+        $statusUpdate = collect($data['updated_values'] ?? [])
+            ->where('update_field', 'return_status')
+            ->sortByDesc('update_time', SORT_NUMERIC)
+            ->first();
+        $status = strtoupper(trim((string) ($statusUpdate['new_value'] ?? $data['status'] ?? '')));
+        $updateTime = $this->pushTimestamp($statusUpdate['update_time'] ?? $data['update_time'] ?? $hasil['timestamp'] ?? null);
 
         $project = $orderSn
             ? ProjectMp::withoutGlobalScope('cabang')->where('nota', $orderSn)->first()
@@ -291,10 +305,15 @@ class ShopeeLivePushController extends Controller
             ->where('return_sn', $returnSn)
             ->first();
 
+        if ($updateTime && $existing?->shopee_update_time?->gt($updateTime)) {
+            return true;
+        }
+
         $statusChanged = $existing && $status !== ''
             && strtoupper((string) $existing->status) !== $status;
 
         $attrs = [
+            'return_sn' => $returnSn,
             'cabang_id' => $marketplace?->cabang_id ?? $project?->cabang_id ?? $existing?->cabang_id,
             'marketplace_id' => $marketplace?->id ?? $existing?->marketplace_id,
             'project_mp_id' => $project?->id ?? $existing?->project_mp_id,
@@ -308,7 +327,7 @@ class ShopeeLivePushController extends Controller
             'buyer_username' => $data['buyer_username'] ?? $existing?->buyer_username,
             'tracking_number' => $data['tracking_number'] ?? $existing?->tracking_number,
             'logistics_status' => $data['logistics_status'] ?? $existing?->logistics_status,
-            'shopee_update_time' => $this->pushTimestamp($data['update_time'] ?? null) ?? $existing?->shopee_update_time,
+            'shopee_update_time' => $updateTime ?? $existing?->shopee_update_time,
             'last_synced_at' => now(),
         ];
 
@@ -325,14 +344,11 @@ class ShopeeLivePushController extends Controller
         $raw['push'] = $hasil;
         $attrs['raw_payload'] = $raw;
 
-        if ($existing) {
-            $existing->forceFill($attrs)->save();
-            $return = $existing;
-        } else {
-            $return = ShopeeReturn::withoutGlobalScope('cabang')->create($attrs);
-        }
-
-        app(ShopeeReturnService::class)->refreshProjectReturnFlag($return->order_sn);
+        DB::transaction(function () use ($existing, $attrs) {
+            $return = $existing ?? new ShopeeReturn;
+            $return->forceFill($attrs)->save();
+            app(ShopeeReturnService::class)->refreshProjectReturnFlag($return->order_sn);
+        });
 
         Log::channel('shopee')->info('Shopee Return Push', [
             'return_sn' => $returnSn,
