@@ -86,6 +86,16 @@
                     <small class="text-muted">Saldo kasbon saat ini: {{ number_format($saldoKasbon) }}</small>
                 </div>
                 <div class="form-group mb-3">
+                    <label class="control-label" for="potongan">potongan</label>
+                    <input oninput="getTotal()" type="number"
+                        class="form-control @error('potongan') is-invalid @enderror" name="potongan" id="potongan"
+                        value="{{ old('potongan', 0) }}" min="0">
+                    @error('potongan')
+                        <div class="invalid-feedback">{{ $message }}</div>
+                    @enderror
+                    <small class="text-muted">Nominal potongan tambahan yang akan dikurangkan dari total.</small>
+                </div>
+                <div class="form-group mb-3">
                     <label class="control-label ">total</label>
                     <input readonly id="total" type="number" class="form-control" name="total">
                 </div>
@@ -134,10 +144,11 @@
             let jumlah_hari = parseInt(document.getElementById("jumlah_hari").value) || 0;
             let jumlah_lain = parseInt(document.getElementById("jumlah_lain").value) || 0;
             let kasbon = parseInt(document.getElementById("kasbon").value) || 0;
+            let potongan = parseInt(document.getElementById("potongan").value) || 0;
             let totalTagihan = parseInt(document.getElementById("total_tagihan").value) || 0;
             let totalSemua = document.getElementById('total');
             let upahTotal = totalTagihan > 0 ? totalTagihan : (upah * jumlah_hari);
-            let total = upahTotal + lembur + jumlah_lain - kasbon;
+            let total = upahTotal + lembur + jumlah_lain - kasbon - potongan;
             totalSemua.value = total;
         }
         getTotal()

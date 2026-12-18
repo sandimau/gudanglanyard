@@ -231,12 +231,14 @@ class PenggajianController extends Controller
             'jumlah_hari' => 'required|integer|min:0',
             'jumlah_lain' => 'nullable|integer',
             'kasbon' => 'nullable|integer|min:0',
+            'potongan' => 'nullable|integer|min:0',
         ]);
         DB::transaction(function () use($request) {
             $member = Member::findOrFail($request->member_id);
             $kasbon = Kasbon::where('member_id', $member->id)->orderBy('id', 'DESC')->lockForUpdate()->first();
             $saldoAwal = max(0, (int) ($kasbon->saldo ?? 0));
             $potonganKasbon = (int) ($request->kasbon ?? 0);
+            $potongan = (int) ($request->potongan ?? 0);
             if ($potonganKasbon > $saldoAwal) {
                 throw ValidationException::withMessages(['kasbon' => 'Potongan kasbon melebihi saldo kasbon saat ini.']);
             }
@@ -252,9 +254,13 @@ class PenggajianController extends Controller
             $jmlLembur = Lembur::where('member_id', $member->id)
                 ->where('dibayar', 'belum')->where('status', 'approved')->sum('jam');
             $totalLembur = (int) ($member->lembur * $jmlLembur);
-            $total = $upah + $totalLembur + (int) ($request->jumlah_lain ?? 0) - $potonganKasbon;
-            if ($total < 0) {
+            $totalSebelumPotongan = $upah + $totalLembur + (int) ($request->jumlah_lain ?? 0) - $potonganKasbon;
+            if ($totalSebelumPotongan < 0) {
                 throw ValidationException::withMessages(['kasbon' => 'Potongan kasbon melebihi upah yang akan dibayar.']);
+            }
+            $total = $totalSebelumPotongan - $potongan;
+            if ($total < 0) {
+                throw ValidationException::withMessages(['potongan' => 'Potongan melebihi total upah yang akan dibayar.']);
             }
 
             //insert into penggajian
@@ -264,6 +270,7 @@ class PenggajianController extends Controller
                 'lembur' => $totalLembur,
                 'pokok' => $jumlahHari,
                 'kasbon' => $potonganKasbon,
+                'potongan' => $potongan,
                 'total' => $total,
                 'jumlah_lain' => $request->jumlah_lain ?? 0,
                 'lain_lain' => $request->lain_lain ?? null,

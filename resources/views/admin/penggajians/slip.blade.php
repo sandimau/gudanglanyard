@@ -81,6 +81,10 @@
                                         </td>
                                     </tr>
                                     <tr>
+                                        <td>Potongan</td>
+                                        <td class="text-right">{{ number_format($penggajian->potongan ?? 0, 0, ',', '.') }}</td>
+                                    </tr>
+                                    <tr>
                                         <td>Bonus</td>
                                         <td class="text-right">{{ number_format($penggajian->bonus, 0, ',', '.') }}</td>
                                     </tr>

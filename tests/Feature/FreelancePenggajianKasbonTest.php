@@ -79,6 +79,7 @@ class FreelancePenggajianKasbonTest extends TestCase
             $table->integer('lembur');
             $table->integer('pokok');
             $table->integer('kasbon');
+            $table->integer('potongan')->nullable()->default(0);
             $table->integer('jumlah_lain');
             $table->string('lain_lain')->nullable();
             $table->integer('total');
@@ -180,6 +181,47 @@ class FreelancePenggajianKasbonTest extends TestCase
             'pengeluaran' => 50000,
             'saldo' => 100000,
         ]);
+    }
+
+    public function test_potongan_is_optional_and_deducts_from_total(): void
+    {
+        [$memberId, $akunId] = $this->seedFreelance(100000, 200000);
+
+        $compiledForm = app('blade.compiler')->compileString(file_get_contents(
+            resource_path('views/admin/penggajians/createFreelance.blade.php')
+        ));
+        $this->assertStringContainsString('name="potongan"', $compiledForm);
+
+        $this->postJson('/admin/freelance/penggajian/create', [
+            'member_id' => $memberId,
+            'akun_detail_id' => $akunId,
+            'jumlah_hari' => 1,
+            'kasbon' => 50000,
+            'potongan' => 25000,
+        ])->assertOk();
+
+        $this->assertDatabaseHas('penggajians', [
+            'member_id' => $memberId,
+            'kasbon' => 50000,
+            'potongan' => 25000,
+            'total' => 125000,
+        ]);
+        $this->assertDatabaseHas('buku_besars', ['kredit' => 125000]);
+    }
+
+    public function test_potongan_cannot_exceed_total_pay(): void
+    {
+        [$memberId, $akunId] = $this->seedFreelance(100000, 200000);
+
+        $this->postJson('/admin/freelance/penggajian/create', [
+            'member_id' => $memberId,
+            'akun_detail_id' => $akunId,
+            'jumlah_hari' => 1,
+            'kasbon' => 0,
+            'potongan' => 250000,
+        ])->assertUnprocessable()->assertJsonValidationErrors('potongan');
+
+        $this->assertDatabaseCount('penggajians', 0);
     }
 
     private function seedFreelance(int $saldoKasbon, int $nominalUpah): array
