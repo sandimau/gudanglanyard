@@ -57,6 +57,7 @@
                                 <th>Absensi</th>
                                 <th>Keterangan</th>
                                 <th>Jam Masuk</th>
+                                <th>Jam Pulang</th>
                                 <th>Actions</th>
                             </tr>
                         </thead>
@@ -69,6 +70,7 @@
                                     <td><span class="badge bg-{{ $item->jenis == 'cuti' ? 'info' : ($item->jenis == 'terlambat' ? 'warning' : 'secondary') }}">{{ ucfirst($item->jenis) }}</span></td>
                                     <td>{{ $item->keterangan ?? '-' }}</td>
                                     <td>{{ $item->jam_masuk ?? '-' }}</td>
+                                    <td>{{ $item->jam_pulang ?? '-' }}</td>
                                     <td>
                                         <form action="{{ route('absensi.destroy', $item) }}" method="POST" class="d-inline" onsubmit="return confirm('Hapus absensi ini?')">
                                             @csrf

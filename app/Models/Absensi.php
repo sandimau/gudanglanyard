@@ -11,6 +11,8 @@ class Absensi extends Model
 {
     use SoftDeletes, HasFactory;
 
+    public const TIPE_PULANG_API = ['clock_out', 'check_out', 'out', 'pulang'];
+
     public $table = 'absensis';
 
     protected $dates = [

@@ -77,7 +77,8 @@ class AbsensiController extends Controller
         $byMemberAndDate = [];
         foreach ($attendances as $row) {
             $userEmail = $row['user']['email'] ?? null;
-            if (! $userEmail) {
+            $type = strtolower((string) ($row['type'] ?? ''));
+            if (! $userEmail || empty($row['attendance_date']) || in_array($type, Absensi::TIPE_PULANG_API, true)) {
                 continue;
             }
             $tanggal = Carbon::parse($row['attendance_date'])->format('Y-m-d');
