@@ -54,11 +54,11 @@ class AbsensiJamPulangTest extends TestCase
             array_replace($checkout, ['attendance_date' => '2026-12-17', 'attendance_time' => '18:00:00']),
         ]])]);
 
-        $this->get('/cron/absensi-jam-pulang')->assertForbidden();
-        Http::assertNothingSent();
-
-        $url = '/cron/absensi-jam-pulang?token=token-test';
-        $this->get($url)->assertOk()->assertJsonPath('updated', 1);
+        $url = '/cron/absensi-jam-pulang';
+        $this->get($url)->assertOk()
+            ->assertJsonPath('updated', 1)
+            ->assertJsonPath('dilewati.absensi_tidak_ditemukan', 1)
+            ->assertDontSee('member@example.test');
         $this->get($url)->assertOk()->assertJsonPath('updated', 0);
         $this->assertDatabaseHas('absensis', [
             'member_id' => 1,

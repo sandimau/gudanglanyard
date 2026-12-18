@@ -5,18 +5,13 @@ namespace App\Http\Controllers\Cron;
 use App\Http\Controllers\Controller;
 use App\Models\Absensi;
 use App\Models\Member;
-use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 
 class AbsensiJamPulangController extends Controller
 {
-    public function __invoke(Request $request)
+    public function __invoke()
     {
-        $expected = (string) config('app.cron_token');
-        $token = $request->query('token');
-        abort_unless($expected !== '' && is_string($token) && hash_equals($expected, $token), 403, 'Token cron tidak valid.');
-
         $apiUrls = config('services.absensi.api_urls', []);
         if ($apiUrls === []) {
             return response()->json([
@@ -27,35 +22,35 @@ class AbsensiJamPulangController extends Controller
         }
 
         $attendances = [];
-        $errors = [];
+        $gagal = 0;
 
         foreach ($apiUrls as $url) {
             try {
                 $response = Http::timeout(30)->get($url);
-            } catch (\Illuminate\Http\Client\ConnectionException $e) {
-                $errors[] = "{$url}: {$e->getMessage()}";
+            } catch (\Illuminate\Http\Client\ConnectionException) {
+                $gagal++;
                 continue;
             }
 
             if (! $response->successful()) {
-                $errors[] = "{$url}: HTTP {$response->status()}";
+                $gagal++;
                 continue;
             }
 
             $rows = $response->json('attendances');
             if (! is_array($rows)) {
-                $errors[] = "{$url}: response bukan JSON absensi (key 'attendances' tidak ada)";
+                $gagal++;
                 continue;
             }
 
             $attendances = array_merge($attendances, $rows);
         }
 
-        if (count($errors) === count($apiUrls)) {
+        if ($gagal === count($apiUrls)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Gagal mengambil data dari semua API absensi',
-                'errors' => $errors,
+                'sources_failed' => $gagal,
                 'updated' => 0,
             ], 502);
         }
@@ -88,8 +83,8 @@ class AbsensiJamPulangController extends Controller
         }
 
         $updated = 0;
-        $emailTanpaMember = [];
-        $absensiTidakDitemukan = [];
+        $emailTanpaMember = 0;
+        $absensiTidakDitemukan = 0;
 
         foreach ($jamPulangPerMember as $email => $jamPerTanggal) {
             $member = Member::whereHas('user', function ($query) use ($email) {
@@ -97,7 +92,7 @@ class AbsensiJamPulangController extends Controller
             })->first();
 
             if (! $member) {
-                $emailTanpaMember[] = $email;
+                $emailTanpaMember++;
                 continue;
             }
 
@@ -105,7 +100,7 @@ class AbsensiJamPulangController extends Controller
                 $absensi = Absensi::where('member_id', $member->id)->whereDate('tanggal', $tanggal)->first();
 
                 if (! $absensi) {
-                    $absensiTidakDitemukan[] = $email.' ('.$tanggal.')';
+                    $absensiTidakDitemukan++;
                     continue;
                 }
 
@@ -126,7 +121,7 @@ class AbsensiJamPulangController extends Controller
                 'email_tidak_terhubung_member' => $emailTanpaMember,
                 'absensi_tidak_ditemukan' => $absensiTidakDitemukan,
             ],
-            'errors' => $errors,
+            'sources_failed' => $gagal,
         ]);
     }
 }
